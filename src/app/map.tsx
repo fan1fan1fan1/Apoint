@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import {
   Alert,
   Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -29,7 +30,7 @@ function todayStr() {
 export default function MapScreen() {
   const theme = useTheme();
   const { isGuest } = useAuth();
-  const { allVisits, myVisits, createVisit, deleteVisit } = useFootprint();
+  const { allVisits, myVisits, createVisit, deleteVisit, addWish, removeWish, myWishes } = useFootprint();
   const mapRef = useRef<MapViewHandle>(null);
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -39,13 +40,40 @@ export default function MapScreen() {
   const [locating, setLocating] = useState(false);
   const [onlyVisited, setOnlyVisited] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
 
   const visits = isGuest ? allVisits : myVisits;
-  const visitedCount = new Set(visits.map((v) => v.cityId)).size;
+  // 标签筛选
+  const filteredVisits = tagFilter ? visits.filter((v) => v.tags.includes(tagFilter)) : visits;
+  const allTags = Array.from(new Set(visits.flatMap((v) => v.tags))).sort();
+  const visitedCount = new Set(filteredVisits.map((v) => v.cityId)).size;
 
   const findVisit = (cityId: string) => visits.find((v) => v.cityId === cityId);
+  const findWish = (cityId: string) => myWishes.find((w) => w.cityId === cityId);
   const selVisit = selected ? findVisit(selected.id) : undefined;
+  const selWish = selected ? findWish(selected.id) : undefined;
   const isLit = !!selVisit;
+  const isWished = !!selWish;
+
+  const toggleWish = (city: City) => {
+    if (isGuest) {
+      Alert.alert('游客模式', '注册或登录后可添加愿望清单');
+      return;
+    }
+    const existing = findWish(city.id);
+    if (existing) {
+      removeWish(existing.id);
+    } else {
+      addWish({
+        cityId: city.id,
+        cityName: city.name,
+        country: city.country,
+        province: city.province,
+        lat: city.lat,
+        lng: city.lng,
+      });
+    }
+  };
 
   // 点城市点：只显示地区信息 + 点亮状态
   const onCityTap = (city: City) => {
@@ -75,12 +103,25 @@ export default function MapScreen() {
         Alert.alert('无法定位', '请在系统设置中允许定位权限');
         return;
       }
-      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const servicesOn = await Location.hasServicesEnabledAsync();
+      if (!servicesOn) {
+        Alert.alert('无法定位', '手机系统的"位置信息"未开启，请在下拉控制中心打开定位');
+        return;
+      }
+      let pos: Location.LocationObject;
+      try {
+        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      } catch {
+        // 部分国产手机无谷歌定位服务，Balanced 会失败，降级 Low（网络定位）重试
+        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low });
+      }
       const { latitude, longitude } = pos.coords;
       mapRef.current?.setUserLocation(latitude, longitude);
       mapRef.current?.flyTo(latitude, longitude, 13);
-    } catch {
-      Alert.alert('定位失败', '请检查定位服务是否开启');
+    } catch (e) {
+      // 显示真实错误，便于排查（超时 / 无可用定位源等）
+      const msg = e instanceof Error ? e.message : String(e);
+      Alert.alert('定位失败', msg ? `${msg}` : '请检查定位服务是否开启');
     } finally {
       setLocating(false);
     }
@@ -115,11 +156,13 @@ export default function MapScreen() {
         cityId: city.id,
         cityName: city.name,
         country: city.country,
+        province: city.province,
         lat: city.lat,
         lng: city.lng,
         date: todayStr(),
+        type: 'travel',
       });
-      mapRef.current?.setCityLit(city.id, true);
+      mapRef.current?.setCityLit(city.id, true, 'travel');
     }
   };
 
@@ -144,6 +187,7 @@ export default function MapScreen() {
           cityId: city.id,
           cityName: city.name,
           country: city.country,
+          province: city.province,
           lat: String(city.lat),
           lng: String(city.lng),
         },
@@ -159,7 +203,7 @@ export default function MapScreen() {
       <View style={styles.mapFill}>
         <MapView
           ref={mapRef}
-          visits={visits}
+          visits={filteredVisits}
           onlyVisited={onlyVisited}
           selectMode={selectMode}
           onCityTap={onCityTap}
@@ -261,11 +305,46 @@ export default function MapScreen() {
                 <ThemedText type="small" themeColor="textSecondary">未点亮 · 点右下角 ⭐ 点亮</ThemedText>
               )}
             </View>
+            {isWished && (
+              <ThemedText type="small" style={{ color: theme.glow, marginTop: 4 }}>♡ 已加入愿望清单</ThemedText>
+            )}
           </View>
         )}
 
+        {/* 标签筛选条 */}
+        {allTags.length > 0 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tagFilterRow}>
+            <Pressable
+              onPress={() => setTagFilter(null)}
+              style={[styles.tagChip, tagFilter === null && { backgroundColor: theme.accent }]}>
+              <ThemedText
+                type="small"
+                style={tagFilter === null ? { color: '#fff', fontWeight: '700' } : undefined}
+                themeColor={tagFilter === null ? undefined : 'textSecondary'}>
+                全部
+              </ThemedText>
+            </Pressable>
+            {allTags.map((t) => (
+              <Pressable
+                key={t}
+                onPress={() => setTagFilter(tagFilter === t ? null : t)}
+                style={[styles.tagChip, tagFilter === t && { backgroundColor: theme.accent }]}>
+                <ThemedText
+                  type="small"
+                  style={tagFilter === t ? { color: '#fff', fontWeight: '700' } : undefined}
+                  themeColor={tagFilter === t ? undefined : 'textSecondary'}>
+                  {t}
+                </ThemedText>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
+
         {/* 选中后的操作条：点亮 / 详情 / 确定 */}
-        {selected && !selectMode && !toolsOpen && (
+        {selected && !selectMode && (
           <View style={styles.actionBar}>
             <Pressable
               onPress={() => toggleLit(selected)}
@@ -276,6 +355,17 @@ export default function MapScreen() {
               ]}>
               <ThemedText style={[styles.actionText, isLit && { color: '#fff' }]}>
                 {isLit ? '⭐ 已点亮' : '⭐ 点亮'}
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              onPress={() => toggleWish(selected)}
+              style={({ pressed }) => [
+                styles.actionBtn,
+                { backgroundColor: isWished ? theme.glow : theme.backgroundElement, borderColor: isWished ? theme.glow : theme.border },
+                pressed && { opacity: 0.8 },
+              ]}>
+              <ThemedText style={[styles.actionText, isWished && { color: '#fff' }]}>
+                {isWished ? '♡ 已想去' : '♡ 想去'}
               </ThemedText>
             </Pressable>
             <Pressable
@@ -447,6 +537,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.three,
     marginTop: Spacing.two,
+  },
+  tagFilterRow: {
+    position: 'absolute',
+    top: 70,
+    left: 0,
+    right: 0,
+    paddingHorizontal: Spacing.three,
+    gap: Spacing.two,
+  },
+  tagChip: {
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
   },
   actionBar: {
     position: 'absolute',

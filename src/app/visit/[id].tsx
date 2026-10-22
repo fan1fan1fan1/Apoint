@@ -2,7 +2,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Image,
   Modal,
   Pressable,
@@ -19,8 +18,11 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/data/auth';
 import { useFootprint } from '@/data/store';
-import type { Attraction, Visit } from '@/data/types';
+import { VISIT_TYPE_COLOR, VISIT_TYPE_LABEL, type Attraction, type Visit, type VisitType } from '@/data/types';
 import { useTheme } from '@/hooks/use-theme';
+
+const VISIT_TYPES: VisitType[] = ['travel', 'live', 'business', 'transit'];
+const TAG_SUGGESTIONS = ['美食', '海边', '爬山', '古都', '自驾', '高铁', '亲子', '蜜月', '穷游', '网红'];
 
 function uid(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -42,6 +44,7 @@ export default function VisitScreen() {
     cityId?: string;
     cityName?: string;
     country?: string;
+    province?: string;
     lat?: string;
     lng?: string;
     readonly?: string;
@@ -57,7 +60,9 @@ export default function VisitScreen() {
   const [datePicker, setDatePicker] = useState<null | 'start' | 'end'>(null);
   const [newAttrName, setNewAttrName] = useState('');
   const [newAttrNotes, setNewAttrNotes] = useState('');
+  const [tagInput, setTagInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // 初始化
   useEffect(() => {
@@ -68,9 +73,12 @@ export default function VisitScreen() {
         cityId: params.cityId,
         cityName: params.cityName ?? '',
         country: params.country ?? '',
+        province: params.province,
         lat: Number(params.lat ?? 0),
         lng: Number(params.lng ?? 0),
         date: todayStr(),
+        type: 'travel',
+        tags: [],
         companions: '',
         notes: '',
         images: [],
@@ -127,17 +135,14 @@ export default function VisitScreen() {
 
   const onDelete = () => {
     if (!visit || isNew) return;
-    Alert.alert('删除足迹', '确定删除这条足迹记录吗？', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          deleteVisit(visit.id);
-          router.back();
-        },
-      },
-    ]);
+    setConfirmDelete(true);
+  };
+
+  const doDelete = () => {
+    if (!visit) return;
+    deleteVisit(visit.id);
+    setConfirmDelete(false);
+    router.back();
   };
 
   const pickImages = async () => {
@@ -221,7 +226,7 @@ export default function VisitScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <Pressable onPress={() => router.back()} hitSlop={12} style={styles.headBtn}>
-            <ThemedText type="small" themeColor="textSecondary">‹ 返回</ThemedText>
+            <ThemedText style={styles.backText}>‹ 返回</ThemedText>
           </Pressable>
           <View style={styles.headerTitle}>
             <ThemedText style={styles.cityName}>{visit.cityName}</ThemedText>
@@ -278,6 +283,103 @@ export default function VisitScreen() {
               </ThemedText>
               <ThemedText style={styles.dateIcon}>📅</ThemedText>
             </Pressable>
+          </Section>
+
+          {/* 足迹类型 */}
+          <Section title="足迹类型">
+            <View style={styles.typeRow}>
+              {VISIT_TYPES.map((t) => {
+                const active = visit.type === t;
+                const color = VISIT_TYPE_COLOR[t];
+                return (
+                  <Pressable
+                    key={t}
+                    disabled={readonly}
+                    onPress={() => update({ type: t })}
+                    style={({ pressed }) => [
+                      styles.typeChip,
+                      {
+                        backgroundColor: active ? color : 'transparent',
+                        borderColor: color,
+                      },
+                      pressed && { opacity: 0.7 },
+                    ]}>
+                    <ThemedText
+                      type="small"
+                      style={{ color: active ? '#fff' : color, fontWeight: active ? '700' : '500' }}>
+                      {VISIT_TYPE_LABEL[t]}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
+              不同类型用不同颜色标记；「途经」只打点，不高亮城市范围
+            </ThemedText>
+          </Section>
+
+          {/* 标签 */}
+          <Section title={`标签 (${visit.tags.length})`}>
+            <View style={[styles.row, { borderColor: theme.border }]}>
+              <TextInput
+                value={tagInput}
+                onChangeText={setTagInput}
+                placeholder="输入标签后回车添加"
+                placeholderTextColor={theme.textSecondary}
+                editable={!readonly}
+                onSubmitEditing={() => {
+                  const t = tagInput.trim();
+                  if (t && !visit.tags.includes(t)) {
+                    update({ tags: [...visit.tags, t] });
+                  }
+                  setTagInput('');
+                }}
+                style={[styles.input, { color: theme.text }]}
+              />
+            </View>
+            <View style={styles.tagWrap}>
+              {visit.tags.map((t) => (
+                <View key={t} style={[styles.tag, { backgroundColor: theme.backgroundElement }]}>
+                  <ThemedText type="small">{t}</ThemedText>
+                  {!readonly && (
+                    <Pressable onPress={() => update({ tags: visit.tags.filter((x) => x !== t) })} hitSlop={6}>
+                      <ThemedText type="small" themeColor="textSecondary"> ✕</ThemedText>
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+            </View>
+            {!readonly && (
+              <View style={styles.tagWrap}>
+                {TAG_SUGGESTIONS.filter((t) => !visit.tags.includes(t)).slice(0, 6).map((t) => (
+                  <Pressable
+                    key={t}
+                    onPress={() => update({ tags: [...visit.tags, t] })}
+                    style={[styles.tagSuggest, { borderColor: theme.border }]}>
+                    <ThemedText type="small" themeColor="textSecondary">+ {t}</ThemedText>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </Section>
+
+          {/* 花费 */}
+          <Section title="大致花费（元）">
+            <View style={[styles.row, { borderColor: theme.border }]}>
+              <ThemedText type="small" themeColor="textSecondary">¥</ThemedText>
+              <TextInput
+                value={visit.cost != null ? String(visit.cost) : ''}
+                onChangeText={(t) => {
+                  const n = t.replace(/[^\d.]/g, '');
+                  update({ cost: n === '' ? undefined : Number(n) });
+                }}
+                placeholder="0"
+                placeholderTextColor={theme.textSecondary}
+                keyboardType="numeric"
+                editable={!readonly}
+                style={[styles.input, { color: theme.text }]}
+              />
+            </View>
           </Section>
 
           {/* 同伴 */}
@@ -448,6 +550,25 @@ export default function VisitScreen() {
           onClear={() => { update({ endDate: '' }); setDatePicker(null); }}
           onCancel={() => setDatePicker(null)}
         />
+
+        {/* 删除确认弹窗 */}
+        <Modal visible={confirmDelete} transparent animationType="fade" onRequestClose={() => setConfirmDelete(false)}>
+          <Pressable style={styles.overlay} onPress={() => setConfirmDelete(false)}>
+            <Pressable style={[styles.dialog, { backgroundColor: theme.backgroundElement }]} onPress={() => { }}>
+              <ThemedText style={styles.dialogTitle}>删除足迹</ThemedText>
+              <ThemedText style={styles.dialogMsg} themeColor="textSecondary">确定删除这条足迹记录吗？</ThemedText>
+              <View style={[styles.dialogBtns, { borderTopColor: theme.border }]}>
+                <Pressable onPress={() => setConfirmDelete(false)} style={styles.dialogBtn}>
+                  <ThemedText themeColor="textSecondary">取消</ThemedText>
+                </Pressable>
+                <View style={[styles.dialogDivider, { backgroundColor: theme.border }]} />
+                <Pressable onPress={doDelete} style={styles.dialogBtn}>
+                  <ThemedText style={{ color: theme.danger, fontWeight: '700' }}>删除</ThemedText>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
       </SafeAreaView>
     </ThemedView>
   );
@@ -475,7 +596,8 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     borderBottomWidth: 1,
   },
-  headBtn: { paddingHorizontal: 8, paddingVertical: 6 },
+  headBtn: { paddingHorizontal: 8, paddingVertical: 6, alignItems: 'center' },
+  backText: { fontSize: 16, fontWeight: '600' },
   headerTitle: { flex: 1, alignItems: 'center' },
   cityName: { fontSize: 20, fontWeight: '700' },
   scroll: { flex: 1 },
@@ -508,6 +630,29 @@ const styles = StyleSheet.create({
   },
   textArea: { flex: 1, fontSize: 15, lineHeight: 22, minHeight: 80 },
   hint: { marginTop: Spacing.two, marginBottom: Spacing.one },
+  typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginTop: Spacing.one },
+  typeChip: {
+    borderWidth: 1.5,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginTop: Spacing.two },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 4,
+  },
+  tagSuggest: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginTop: Spacing.one },
   imageItem: { width: 100, height: 100, borderRadius: 12, overflow: 'hidden' },
   image: { width: '100%', height: '100%' },
@@ -560,6 +705,41 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 18, fontWeight: '700', marginBottom: Spacing.three },
   modalBtns: { flexDirection: 'row', justifyContent: 'flex-end', gap: Spacing.three, marginTop: Spacing.three },
   modalBtn: { paddingHorizontal: 16, paddingVertical: 8 },
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 320,
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 20,
+    elevation: 8,
+  },
+  dialogTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 8,
+  },
+  dialogMsg: {
+    fontSize: 14,
+    textAlign: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 20,
+  },
+  dialogBtns: { flexDirection: 'row', borderTopWidth: 1 },
+  dialogBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 14 },
+  dialogDivider: { width: 1 },
 });
 
 const sectionStyles = StyleSheet.create({

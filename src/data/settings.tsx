@@ -11,8 +11,8 @@ export const FONT_SCALE_FACTOR: Record<FontScale, number> = {
     large: 1.15,
 };
 
-export const APP_VERSION = '1.0.0';
-export const APP_NAME = 'Apoint 迹点';
+export const APP_VERSION = '2.0.0';
+export const APP_NAME = 'Apoint · 迹点';
 
 type SettingsContextValue = {
     fontScale: FontScale;

@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import {
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +16,8 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/data/auth';
 import { useTheme } from '@/hooks/use-theme';
+
+const APP_ICON = require('@/assets/images/app-icon.jpg');
 
 type Mode = 'login' | 'register';
 
@@ -52,11 +55,9 @@ export default function AuthScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
-            <View style={[styles.iconWrap, { backgroundColor: theme.backgroundElement }]}>
-              <ThemedText style={styles.icon}>🌍</ThemedText>
-            </View>
+            <Image source={APP_ICON} style={styles.icon} />
             <ThemedText type="title" style={styles.title}>
-              Apoint 迹点
+              Apoint · 迹点
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.subtitle}>
               点亮你去过的每一个地方
@@ -141,15 +142,12 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   scroll: { paddingHorizontal: Spacing.four, paddingBottom: Spacing.six },
   header: { alignItems: 'center', paddingTop: Spacing.six, paddingBottom: Spacing.five },
-  iconWrap: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
+  icon: {
+    width: 96,
+    height: 96,
+    borderRadius: 22,
     marginBottom: Spacing.three,
   },
-  icon: { fontSize: 40 },
   title: { fontSize: 28, fontWeight: '700', textAlign: 'center' },
   subtitle: { marginTop: Spacing.one, textAlign: 'center' },
   form: { gap: Spacing.two },

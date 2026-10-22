@@ -10,13 +10,14 @@ import { StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import { CITIES } from '@/data/cities';
-import type { City, Visit } from '@/data/types';
+import { VISIT_TYPE_COLOR } from '@/data/types';
+import type { City, Visit, VisitType } from '@/data/types';
 
 export type MapViewHandle = {
   flyTo: (lat: number, lng: number, zoom?: number) => void;
   setUserLocation: (lat: number, lng: number) => void;
-  /** 点亮状态变化：金色点 + 行政范围 */
-  setCityLit: (cityId: string, lit: boolean) => void;
+  /** 点亮状态变化：按类型显示不同颜色，途经只打点 */
+  setCityLit: (cityId: string, lit: boolean, type?: VisitType) => void;
   /** 选择模式（鼠标）：点地区变蓝框，无其他互动 */
   setSelectMode: (on: boolean) => void;
   /** 清除蓝色选中框 */
@@ -160,7 +161,7 @@ const MAP_HTML = `<!DOCTYPE html>
   }).addTo(map);
 
   var cities = [];
-  var visitedIds = {};
+  var visitedMap = {};   // cityId -> { type, color }
   var markerLayer = L.layerGroup().addTo(map);
   var boundaryLayer = L.layerGroup().addTo(map);   // 点亮金色范围
   var selectLayer = L.layerGroup().addTo(map);     // 鼠标模式蓝色选中框
@@ -232,10 +233,19 @@ const MAP_HTML = `<!DOCTYPE html>
     return null;
   }
 
-  function visitedIcon() {
+  function visitedIcon(type, color) {
+    var c = color || '#F59E0B';
+    var isTransit = type === 'transit';
+    if (isTransit) {
+      return L.divIcon({
+        className: '',
+        html: '<div style="width:14px;height:14px;border-radius:50%;background:' + c + ';border:2px solid #fff;box-shadow:0 0 6px ' + c + '88;"></div>',
+        iconSize: [14, 14], iconAnchor: [7, 7],
+      });
+    }
     return L.divIcon({
       className: '',
-      html: '<div class="visited-marker"><div class="glow"></div><div class="core"></div></div>',
+      html: '<div class="visited-marker" style="--vc:' + c + '"><div class="glow" style="background:' + c + '55"></div><div class="core" style="background:' + c + '"></div></div>',
       iconSize: [28, 28], iconAnchor: [14, 14],
     });
   }
@@ -387,8 +397,8 @@ const MAP_HTML = `<!DOCTYPE html>
 
   window.renderMarkers = function(dataStr) {
     var data = JSON.parse(dataStr);
-    visitedIds = {};
-    data.visitedIds.forEach(function(item) { visitedIds[item.id] = item.count || 1; });
+    visitedMap = {};
+    data.visitedIds.forEach(function(item) { visitedMap[item.id] = { type: item.type || 'travel', color: item.color || '#F59E0B' }; });
 
     document.getElementById('map').classList.toggle('only-mode', !!data.onlyVisited);
 
@@ -402,9 +412,11 @@ const MAP_HTML = `<!DOCTYPE html>
     clearSelect();
 
     cities.forEach(function(city) {
-      var isVisited = !!visitedIds[city.id];
+      var info = visitedMap[city.id];
+      var isVisited = !!info;
+      var isTransit = isVisited && info.type === 'transit';
       var marker = L.marker([city.glat, city.glng], {
-        icon: isVisited ? visitedIcon() : dotIcon(),
+        icon: isVisited ? visitedIcon(info.type, info.color) : dotIcon(),
         zIndexOffset: isVisited ? 200 : 10,
       });
       marker.cityId = city.id;
@@ -417,7 +429,8 @@ const MAP_HTML = `<!DOCTYPE html>
       marker.addTo(markerLayer);
       markerById[city.id] = marker;
 
-      if (isVisited && city.adcode) loadCityBoundary(city);
+      // 途经城市不加载行政边界（只打点）
+      if (isVisited && !isTransit && city.adcode) loadCityBoundary(city);
     });
     applyZoomVisibility();
 
@@ -425,14 +438,21 @@ const MAP_HTML = `<!DOCTYPE html>
     setTimeout(function() { postRegion(); }, 200);
   };
 
-  window.setCityLit = function(cityId, lit) {
+  window.setCityLit = function(cityId, lit, type, color) {
     var m = markerById[cityId];
     if (!m) return;
     m.isVisited = lit;
-    m.setIcon(lit ? visitedIcon() : dotIcon());
+    if (lit) {
+      var t = type || 'travel';
+      var c = color || '#F59E0B';
+      m.setIcon(visitedIcon(t, c));
+      if (t !== 'transit' && m.cityRef && m.cityRef.adcode) loadCityBoundary(m.cityRef);
+      else removeCityBoundary(cityId);
+    } else {
+      m.setIcon(dotIcon());
+      removeCityBoundary(cityId);
+    }
     m.setZIndexOffset(lit ? 200 : 10);
-    if (lit && m.cityRef && m.cityRef.adcode) loadCityBoundary(m.cityRef);
-    if (!lit) removeCityBoundary(cityId);
   };
 
   window.setSelectMode = function(on) {
@@ -486,11 +506,16 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
   const pending = useRef<string[]>([]);
 
   const visitedData = useMemo(() => {
-    const countMap = new Map<string, number>();
+    // 同一城市可能有多条足迹，取最新的类型
+    const map = new Map<string, VisitType>();
     for (const v of visits) {
-      if (v.cityId) countMap.set(v.cityId, (countMap.get(v.cityId) ?? 0) + 1);
+      if (v.cityId) map.set(v.cityId, v.type ?? 'travel');
     }
-    return Array.from(countMap.entries()).map(([id, count]) => ({ id, count }));
+    return Array.from(map.entries()).map(([id, type]) => ({
+      id,
+      type,
+      color: VISIT_TYPE_COLOR[type] ?? VISIT_TYPE_COLOR.travel,
+    }));
   }, [visits]);
 
   const inject = useCallback((script: string) => {
@@ -519,9 +544,19 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       setUserLocation: (lat: number, lng: number) => {
         inject('window.setUserLocation(' + lat + ', ' + lng + ');');
       },
-      setCityLit: (cityId: string, lit: boolean) => {
+      setCityLit: (cityId: string, lit: boolean, type?: VisitType) => {
+        const t = type ?? 'travel';
+        const c = VISIT_TYPE_COLOR[t];
         inject(
-          'window.setCityLit(' + JSON.stringify(cityId) + ', ' + (lit ? 'true' : 'false') + ');',
+          'window.setCityLit(' +
+          JSON.stringify(cityId) +
+          ', ' +
+          (lit ? 'true' : 'false') +
+          ', ' +
+          JSON.stringify(t) +
+          ', ' +
+          JSON.stringify(c) +
+          ');',
         );
       },
       setSelectMode: (on: boolean) => {

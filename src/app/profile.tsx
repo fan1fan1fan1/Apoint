@@ -13,12 +13,11 @@ import { useTheme } from '@/hooks/use-theme';
 export default function ProfileScreen() {
   const theme = useTheme();
   const { user, isGuest } = useAuth();
-  const { myVisits } = useFootprint();
+  const { myVisits, stats } = useFootprint();
 
-  const visitedCities = new Set(myVisits.map((v) => v.cityId)).size;
+  const visitedCities = stats.cityCount;
   const totalPhotos = myVisits.reduce((s, v) => s + v.images.length, 0);
   const totalAttractions = myVisits.reduce((s, v) => s + v.attractions.length, 0);
-  const totalCountries = new Set(myVisits.map((v) => v.country)).size;
 
   return (
     <ThemedView style={styles.container}>
@@ -69,17 +68,63 @@ export default function ProfileScreen() {
                 </ThemedText>
               </View>
             ) : (
-              <View style={styles.statsGrid}>
-                <StatCard label="去过的城市" value={visitedCities} color={theme.visited} />
-                <StatCard label="去过的国家" value={totalCountries} color={theme.accent} />
-                <StatCard label="景点标注" value={totalAttractions} color={theme.success} />
-                <StatCard label="照片数量" value={totalPhotos} color={theme.glow} />
-              </View>
+              <>
+                <View style={styles.statsGrid}>
+                  <StatCard label="去过的城市" value={visitedCities} color={theme.visited} />
+                  <StatCard label="去过的省份" value={stats.provinceCount} color={theme.accent} />
+                  <StatCard label="去过的国家" value={stats.countryCount} color={theme.success} />
+                  <StatCard label="旅行花费" value={`¥${stats.totalCost}`} color={theme.glow} />
+                  <StatCard label="景点标注" value={totalAttractions} color={theme.success} />
+                  <StatCard label="照片数量" value={totalPhotos} color={theme.glow} />
+                </View>
+
+                {/* 国内进度 */}
+                <View style={[styles.progressCard, { backgroundColor: theme.backgroundElement }]}>
+                  <View style={styles.progressHead}>
+                    <ThemedText style={styles.progressLabel}>国内打卡进度</ThemedText>
+                    <ThemedText style={[styles.progressLabel, { color: theme.accent, fontWeight: '700' }]}>
+                      {stats.chinaProgress}%
+                    </ThemedText>
+                  </View>
+                  <View style={[styles.progressBar, { backgroundColor: theme.border }]}>
+                    <View
+                      style={[styles.progressFill, { width: `${stats.chinaProgress}%`, backgroundColor: theme.accent }]}
+                    />
+                  </View>
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.progressHint}>
+                    全国 34 省级行政区已打卡 {stats.provinceCount} 个
+                  </ThemedText>
+                </View>
+
+                {stats.farthestCity && (
+                  <View style={[styles.farthestCard, { backgroundColor: theme.backgroundElement }]}>
+                    <ThemedText type="small" themeColor="textSecondary">最远足迹</ThemedText>
+                    <ThemedText style={styles.farthestName}>{stats.farthestCity.name}</ThemedText>
+                    <ThemedText type="small" style={{ color: theme.accent }}>
+                      约 {Math.round(stats.farthestCity.distance)} km
+                    </ThemedText>
+                  </View>
+                )}
+              </>
             )}
           </View>
 
-          {/* 入口 */}
+          {/* 功能入口 */}
           <View style={styles.actions}>
+            {!isGuest && (
+              <>
+                <Pressable
+                  onPress={() => router.push('/timeline')}
+                  style={({ pressed }) => [
+                    styles.entryBtn,
+                    { backgroundColor: '#fff', borderColor: theme.border },
+                    pressed && { opacity: 0.8 },
+                  ]}>
+                  <ThemedText>🕒 旅行时间线</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
+                </Pressable>
+              </>
+            )}
             {isGuest && (
               <Pressable
                 onPress={() => router.replace('/auth')}
@@ -104,7 +149,7 @@ export default function ProfileScreen() {
   );
 }
 
-function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
+function StatCard({ label, value, color }: { label: string; value: number | string; color: string }) {
   const theme = useTheme();
   return (
     <View style={[statStyles.card, { backgroundColor: theme.backgroundElement }]}>
@@ -150,12 +195,38 @@ const styles = StyleSheet.create({
   },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   actions: { marginTop: Spacing.five, gap: Spacing.two },
+  entryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 14,
+  },
   actionBtn: {
     borderRadius: 14,
     paddingVertical: 16,
     alignItems: 'center',
   },
   actionTextLight: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  progressCard: {
+    borderRadius: 14,
+    padding: Spacing.three,
+    marginTop: Spacing.three,
+  },
+  progressHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: Spacing.two },
+  progressLabel: { fontSize: 14, fontWeight: '600' },
+  progressBar: { height: 10, borderRadius: 5, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 5 },
+  progressHint: { marginTop: 6 },
+  farthestCard: {
+    borderRadius: 14,
+    padding: Spacing.three,
+    marginTop: Spacing.two,
+    alignItems: 'center',
+  },
+  farthestName: { fontSize: 16, fontWeight: '600', marginVertical: 4 },
   footer: { marginTop: Spacing.five, alignItems: 'center' },
   footerText: { textAlign: 'center' },
 });

@@ -39,6 +39,10 @@ export default function RootLayout() {
                 <Stack.Screen name="visit/[id]" options={{ headerShown: false }} />
                 <Stack.Screen name="profile" options={{ headerShown: false }} />
                 <Stack.Screen name="settings" options={{ headerShown: false }} />
+                <Stack.Screen name="echo" options={{ headerShown: false }} />
+                <Stack.Screen name="about" options={{ headerShown: false }} />
+                <Stack.Screen name="timeline" options={{ headerShown: false }} />
+                <Stack.Screen name="faq" options={{ headerShown: false }} />
               </Stack>
             </GestureHandlerRootView>
           </FootprintProvider>

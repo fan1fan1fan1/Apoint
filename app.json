@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "Apoint 迹点",
+    "name": "Apoint",
     "slug": "apoint",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/app-icon.jpg",
     "scheme": "apoint",
     "userInterfaceStyle": "light",
     "ios": {
@@ -16,10 +16,6 @@
     "android": {
       "package": "com.apoint.app",
       "versionCode": 1,
-      "adaptiveIcon": {
-        "backgroundColor": "#5A8999",
-        "foregroundImage": "./assets/images/adaptive-icon.png"
-      },
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "ACCESS_COARSE_LOCATION",
