@@ -52,7 +52,7 @@ export default function ProfileScreen() {
               {isGuest ? '游客' : user?.username ?? '未知'}
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              {isGuest ? '游客模式 · 仅查看' : '已注册用户'}
+              {isGuest ? '游客模式 仅查看' : '已注册用户'}
             </ThemedText>
           </View>
 
@@ -140,7 +140,7 @@ export default function ProfileScreen() {
 
           <View style={styles.footer}>
             <ThemedText type="small" themeColor="textSecondary" style={styles.footerText}>
-              {APP_NAME} · v{APP_VERSION}
+              {APP_NAME} v{APP_VERSION}
             </ThemedText>
           </View>
         </ScrollView>

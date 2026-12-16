@@ -57,7 +57,7 @@ export default function AuthScreen() {
           <View style={styles.header}>
             <Image source={APP_ICON} style={styles.icon} />
             <ThemedText type="title" style={styles.title}>
-              Apoint · 迹点
+              Apoint 迹点
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={styles.subtitle}>
               点亮你去过的每一个地方

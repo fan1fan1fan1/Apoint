@@ -34,7 +34,7 @@ export default function EchoScreen() {
     if (ECHO_DOWNLOAD_URL) {
       Linking.openURL(ECHO_DOWNLOAD_URL).catch(() => { });
     } else {
-      Alert.alert('Echo · 回声', '下载链接暂未开放，敬请期待');
+      Alert.alert('Echo 回声', '下载链接暂未开放，敬请期待');
     }
   };
 
@@ -48,7 +48,7 @@ export default function EchoScreen() {
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <View style={styles.hero}>
             <Image source={ECHO_ICON} style={styles.icon} />
-            <ThemedText style={styles.appName}>Echo · 回声</ThemedText>
+            <ThemedText style={styles.appName}>Echo 回声</ThemedText>
           </View>
 
           <View style={[styles.divider, { backgroundColor: theme.border }]} />

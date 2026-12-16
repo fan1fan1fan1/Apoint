@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import { useRef, useState } from 'react';
 import {
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,6 +33,8 @@ export default function MapScreen() {
   const { isGuest } = useAuth();
   const { allVisits, myVisits, createVisit, deleteVisit, addWish, removeWish, myWishes } = useFootprint();
   const mapRef = useRef<MapViewHandle>(null);
+  /** 上次定位到的坐标，再次点定位可立即跳回 */
+  const lastPos = useRef<{ lat: number; lng: number } | null>(null);
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [region, setRegion] = useState('正在定位地区…');
@@ -40,6 +43,7 @@ export default function MapScreen() {
   const [locating, setLocating] = useState(false);
   const [onlyVisited, setOnlyVisited] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
+  const [lowAccuracy, setLowAccuracy] = useState(false);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
 
   const visits = isGuest ? allVisits : myVisits;
@@ -96,6 +100,14 @@ export default function MapScreen() {
 
   const onLocate = async () => {
     setToolsOpen(false);
+    // 低精度模式下地图最大只到 8 级，跳转缩放要跟着变，否则会被强制缩放
+    const targetZoom = lowAccuracy ? 8 : 15;
+
+    // 已经定位过：先立即跳回上次位置，不用等重新定位
+    if (lastPos.current) {
+      mapRef.current?.flyTo(lastPos.current.lat, lastPos.current.lng, targetZoom);
+    }
+
     setLocating(true);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -108,16 +120,49 @@ export default function MapScreen() {
         Alert.alert('无法定位', '手机系统的"位置信息"未开启，请在下拉控制中心打开定位');
         return;
       }
-      let pos: Location.LocationObject;
-      try {
-        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      } catch {
-        // 部分国产手机无谷歌定位服务，Balanced 会失败，降级 Low（网络定位）重试
-        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low });
+
+      // 安卓：只开了 GPS、没开"高精度定位"时系统会报 Current location is unavailable，
+      // 这里主动请求开启高精度定位（会弹系统确认框）
+      if (Platform.OS === 'android') {
+        await Location.enableNetworkProviderAsync().catch(() => {});
       }
-      const { latitude, longitude } = pos.coords;
-      mapRef.current?.setUserLocation(latitude, longitude);
-      mapRef.current?.flyTo(latitude, longitude, 13);
+
+      // 落点 + 地图跳转（两个动作一起做，保证点了按钮就跳到定位位置）
+      const showAt = (lat: number, lng: number) => {
+        lastPos.current = { lat, lng };
+        mapRef.current?.setUserLocation(lat, lng);
+        mapRef.current?.flyTo(lat, lng, targetZoom);
+      };
+
+      // 先用上次已知位置立即落点，避免等实时定位时地图上什么都没有
+      const last = await Location.getLastKnownPositionAsync({
+        maxAge: 5 * 60 * 1000,
+        requiredAccuracy: 5000,
+      }).catch(() => null);
+      if (last) {
+        showAt(last.coords.latitude, last.coords.longitude);
+      }
+
+      // 再取实时定位：高精度 → 均衡 → 低精度 依次重试
+      let pos: Location.LocationObject | null = null;
+      const levels = [Location.Accuracy.High, Location.Accuracy.Balanced, Location.Accuracy.Low];
+      for (const accuracy of levels) {
+        try {
+          pos = await Location.getCurrentPositionAsync({ accuracy, mayShowUserSettingsDialog: true });
+          break;
+        } catch {
+          // 换下一个精度重试
+        }
+      }
+
+      if (pos) {
+        showAt(pos.coords.latitude, pos.coords.longitude);
+      } else if (!last && !lastPos.current) {
+        Alert.alert(
+          '定位失败',
+          '暂时获取不到位置。请确认系统"位置信息"和"高精度定位"都已打开，到室外或窗边再试一次。',
+        );
+      }
     } catch (e) {
       // 显示真实错误，便于排查（超时 / 无可用定位源等）
       const msg = e instanceof Error ? e.message : String(e);
@@ -130,6 +175,12 @@ export default function MapScreen() {
   const toggleOnlyVisited = () => {
     setToolsOpen(false);
     setOnlyVisited((v) => !v);
+  };
+
+  // 显示精度：默认 / 低精度（最低只显示到城市）
+  const toggleAccuracy = () => {
+    setToolsOpen(false);
+    setLowAccuracy((v) => !v);
   };
 
   // 鼠标选择模式：点哪哪变蓝框，无其他互动
@@ -206,6 +257,7 @@ export default function MapScreen() {
           visits={filteredVisits}
           onlyVisited={onlyVisited}
           selectMode={selectMode}
+          lowAccuracy={lowAccuracy}
           onCityTap={onCityTap}
           onRegionChange={setRegion}
           onMapInteract={() => { setSelected(null); setToolsOpen(false); }}
@@ -220,7 +272,7 @@ export default function MapScreen() {
           <View style={styles.iconBtn} />
           <View style={styles.titleWrap}>
             <ThemedText style={styles.appName}>Apoint</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">迹点 · 已点亮 {visitedCount} 城</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">迹点 已点亮 {visitedCount} 城</ThemedText>
           </View>
           <Pressable
             onPress={() => router.push('/profile')}
@@ -274,7 +326,7 @@ export default function MapScreen() {
         <View style={styles.regionPill} pointerEvents="none">
           <View style={[styles.regionPillInner, { backgroundColor: 'rgba(255,255,255,0.92)', borderColor: theme.border }]}>
             <ThemedText type="small" style={{ color: theme.accentDim }}>
-              📍 {selected ? `已选择：${selected.province ? selected.province + ' · ' : ''}${selected.name}` : `当前地区 · ${region}`}
+              📍 {selected ? `已选择：${selected.province ? selected.province + ' ' : ''}${selected.name}` : `当前地区 ${region}`}
             </ThemedText>
           </View>
         </View>
@@ -286,7 +338,7 @@ export default function MapScreen() {
               <View style={{ flex: 1 }}>
                 <ThemedText style={styles.infoName}>{selected.name}</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
-                  {selected.province ? `${selected.province} · ` : ''}{selected.country}
+                  {selected.province ? `${selected.province} ` : ''}{selected.country}
                 </ThemedText>
               </View>
               <Pressable onPress={closeSelection} hitSlop={10} style={styles.infoClose}>
@@ -302,7 +354,7 @@ export default function MapScreen() {
                   ) : null}
                 </>
               ) : (
-                <ThemedText type="small" themeColor="textSecondary">未点亮 · 点右下角 ⭐ 点亮</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">未点亮 点右下角 ⭐ 点亮</ThemedText>
               )}
             </View>
             {isWished && (
@@ -395,6 +447,7 @@ export default function MapScreen() {
             <View style={styles.toolsCol}>
               <ToolButton label={selectMode ? '退出选择' : '选择模式'} emoji={selectMode ? '✕' : '🖱'} onPress={toggleSelectMode} hint={selectMode ? '取消蓝框' : '点地区变蓝框'} />
               <ToolButton label={onlyVisited ? '显示全部' : '仅看点亮'} emoji={onlyVisited ? '🌐' : '✨'} onPress={toggleOnlyVisited} hint={onlyVisited ? '恢复正常' : '弱化其他'} />
+              <ToolButton label={lowAccuracy ? '切换到高精度' : '切换到低精度'} emoji="🎚" onPress={toggleAccuracy} />
               <ToolButton label="定位" emoji={locating ? '…' : '🧭'} onPress={onLocate} hint="我的位置" />
             </View>
           )}
@@ -413,7 +466,7 @@ export default function MapScreen() {
           <View style={styles.guestBanner}>
             <View style={[styles.guestBannerInner, { backgroundColor: 'rgba(255,255,255,0.92)', borderColor: theme.border }]}>
               <ThemedText type="small" themeColor="textSecondary">
-                游客模式 · 仅可查看，点右上角 ☰ 注册登录后可编辑
+                游客模式 仅可查看，点右上角 ☰ 注册登录后可编辑
               </ThemedText>
             </View>
           </View>
@@ -423,14 +476,14 @@ export default function MapScreen() {
   );
 }
 
-function ToolButton({ label, emoji, hint, onPress }: { label: string; emoji: string; hint: string; onPress: () => void }) {
+function ToolButton({ label, emoji, hint, onPress }: { label: string; emoji: string; hint?: string; onPress: () => void }) {
   const theme = useTheme();
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [styles.toolRow, pressed && { opacity: 0.7 }]}>
       <View style={[styles.toolHint, { backgroundColor: 'rgba(255,255,255,0.95)', borderColor: theme.border }]}>
-        <ThemedText type="small" themeColor="textSecondary">{label} · {hint}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">{hint ? `${label} ${hint}` : label}</ThemedText>
       </View>
       <View style={[styles.toolCircle, { backgroundColor: theme.accent }]}>
         <ThemedText style={styles.toolEmoji}>{emoji}</ThemedText>

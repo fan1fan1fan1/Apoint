@@ -71,8 +71,8 @@ export default function TimelineScreen() {
                         </View>
                       </View>
                       <ThemedText type="small" themeColor="textSecondary">
-                        {v.province ? `${v.province} · ` : ''}{v.country}
-                        {v.cost != null ? ` · ¥${v.cost}` : ''}
+                        {v.province ? `${v.province} ` : ''}{v.country}
+                        {v.cost != null ? ` ¥${v.cost}` : ''}
                       </ThemedText>
                       {v.tags.length > 0 && (
                         <View style={styles.tagRow}>

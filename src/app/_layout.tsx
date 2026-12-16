@@ -43,6 +43,7 @@ export default function RootLayout() {
                 <Stack.Screen name="about" options={{ headerShown: false }} />
                 <Stack.Screen name="timeline" options={{ headerShown: false }} />
                 <Stack.Screen name="faq" options={{ headerShown: false }} />
+                <Stack.Screen name="offline-map" options={{ headerShown: false }} />
               </Stack>
             </GestureHandlerRootView>
           </FootprintProvider>

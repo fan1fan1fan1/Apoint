@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -9,8 +9,6 @@ import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/data/auth';
 import { type FontScale, useSettings } from '@/data/settings';
 import { useTheme } from '@/hooks/use-theme';
-
-const ECHO_ICON = require('@/assets/images/echo-icon.jpg');
 
 const FONT_OPTIONS: { key: FontScale; label: string }[] = [
   { key: 'small', label: '小' },
@@ -115,11 +113,8 @@ export default function SettingsScreen() {
                 <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
               </Pressable>
               <Divider />
-              <Pressable onPress={() => router.push('/echo')} style={styles.rowPress}>
-                <View style={styles.rowLeft}>
-                  <Image source={ECHO_ICON} style={styles.echoIcon} />
-                  <ThemedText>Echo · 回声</ThemedText>
-                </View>
+              <Pressable onPress={() => router.push('/offline-map')} style={styles.rowPress}>
+                <ThemedText>下载本地地图</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
               </Pressable>
             </View>
@@ -217,16 +212,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
     gap: Spacing.two,
-  },
-  rowLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two + 4,
-  },
-  echoIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 7,
   },
   divider: { height: 1, marginLeft: Spacing.three },
   segment: {

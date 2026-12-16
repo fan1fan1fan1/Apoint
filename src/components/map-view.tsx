@@ -5,11 +5,20 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import * as FileSystem from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
 
 import { CITIES } from '@/data/cities';
+import {
+  getOfflineConfig,
+  readLeafletAssets,
+  setLastViewport,
+  type OfflineMapConfig,
+} from '@/data/offline-map';
 import { VISIT_TYPE_COLOR } from '@/data/types';
 import type { City, Visit, VisitType } from '@/data/types';
 
@@ -20,6 +29,8 @@ export type MapViewHandle = {
   setCityLit: (cityId: string, lit: boolean, type?: VisitType) => void;
   /** 选择模式（鼠标）：点地区变蓝框，无其他互动 */
   setSelectMode: (on: boolean) => void;
+  /** 显示精度：低精度时最低只显示到城市 */
+  setAccuracy: (low: boolean) => void;
   /** 清除蓝色选中框 */
   clearSelect: () => void;
 };
@@ -30,6 +41,8 @@ type MapViewProps = {
   onlyVisited: boolean;
   /** 鼠标选择模式 */
   selectMode: boolean;
+  /** 显示精度：低精度只显示到城市 */
+  lowAccuracy?: boolean;
   onCityTap: (city: City) => void;
   onRegionChange?: (name: string) => void;
   onMapInteract?: () => void;
@@ -40,8 +53,7 @@ const MAP_HTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>
+<!--LEAFLET_ASSETS-->
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
@@ -79,10 +91,10 @@ const MAP_HTML = `<!DOCTYPE html>
     opacity: 0.55; cursor: pointer;
   }
 
-  .locate-marker { width: 22px; height: 22px; position: relative; }
+  .locate-marker { width: 26px; height: 26px; position: relative; }
   .locate-marker .locate-glow {
     position: absolute; top: 50%; left: 50%;
-    width: 12px; height: 12px; border-radius: 50%;
+    width: 18px; height: 18px; border-radius: 50%;
     background: rgba(14,165,233,0.3);
     transform: translate(-50%,-50%);
     animation: locate-pulse 2s ease-out infinite;
@@ -90,9 +102,9 @@ const MAP_HTML = `<!DOCTYPE html>
   .locate-marker .locate-core {
     position: absolute; top: 50%; left: 50%;
     transform: translate(-50%,-50%);
-    width: 12px; height: 12px; border-radius: 50%;
+    width: 16px; height: 16px; border-radius: 50%;
     background: #0EA5E9; border: 3px solid #fff;
-    box-shadow: 0 0 6px rgba(14,165,233,0.8);
+    box-shadow: 0 0 8px rgba(14,165,233,0.9);
     z-index: 2;
   }
   @keyframes locate-pulse {
@@ -154,11 +166,37 @@ const MAP_HTML = `<!DOCTYPE html>
     zoomSnap: 0.5,
   }).setView([34.5, 108], 4);
 
+  // ---------- 离线缓存：有本地瓦片优先用本地，缺了再走网络 ----------
+  var offlineCfg = window.__APOINT_OFFLINE__ || null;
+  window.setOfflineConfig = function(cfg) { offlineCfg = cfg || null; };
+  function localTile(z, x, y) {
+    if (!offlineCfg || !offlineCfg.dir) return null;
+    if (z < offlineCfg.zmin || z > offlineCfg.zmax) return null;
+    return offlineCfg.dir + '/tiles/' + z + '/' + x + '/' + y + '.jpg';
+  }
+  function netTile(z, x, y) {
+    var s = 1 + ((x + y) % 4);
+    return 'https://webrd0' + s + '.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=' + x + '&y=' + y + '&z=' + z;
+  }
+
   // 高德彩色底图（绿色陆地、蓝色海洋、中文注记，国内可访问）
-  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+  var baseLayer = L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
     subdomains: ['1','2','3','4'],
     maxZoom: 18,
-  }).addTo(map);
+  });
+  var netGetTileUrl = baseLayer.getTileUrl.bind(baseLayer);
+  baseLayer.getTileUrl = function(coords) {
+    return localTile(coords.z, coords.x, coords.y) || netGetTileUrl(coords);
+  };
+  // 本地文件缺失时回退到网络
+  baseLayer.on('tileerror', function(e) {
+    var img = e.tile;
+    if (img && !img.__netRetry && img.src.indexOf('file:') === 0) {
+      img.__netRetry = true;
+      img.src = netTile(e.coords.z, e.coords.x, e.coords.y);
+    }
+  });
+  baseLayer.addTo(map);
 
   var cities = [];
   var visitedMap = {};   // cityId -> { type, color }
@@ -174,29 +212,41 @@ const MAP_HTML = `<!DOCTYPE html>
   var selectMode = false;
 
   // ---------- 行政区 GeoJSON（DataV，GCJ-02，与高德底图匹配） ----------
+  // 离线模式下先读本地缓存文件，读不到再走网络
+  function tryJson(url) {
+    return fetch(url).then(function(r) { return r.json(); });
+  }
+  function fetchGeo(rel, remote, cb) {
+    var local = (offlineCfg && offlineCfg.boundaries && offlineCfg.dir)
+      ? offlineCfg.dir + '/boundary/' + rel
+      : null;
+    if (!local) {
+      tryJson(remote).then(cb).catch(function() { cb(null); });
+      return;
+    }
+    tryJson(local).then(cb).catch(function() {
+      tryJson(remote).then(cb).catch(function() { cb(null); });
+    });
+  }
   function fetchBoundary(adcode, cb) {
     if (boundaryCache[adcode]) { cb(boundaryCache[adcode]); return; }
-    fetch('https://geo.datav.aliyun.com/areas_v3/bound/' + adcode + '.json')
-      .then(function(r) { return r.json(); })
-      .then(function(g) { boundaryCache[adcode] = g; cb(g); })
-      .catch(function() { cb(null); });
+    fetchGeo(adcode + '.json', 'https://geo.datav.aliyun.com/areas_v3/bound/' + adcode + '.json', function(g) {
+      if (g) boundaryCache[adcode] = g;
+      cb(g);
+    });
   }
   function loadProvCities(adcode, cb) {
     if (provCityCache[adcode]) { cb(provCityCache[adcode]); return; }
-    fetch('https://geo.datav.aliyun.com/areas_v3/bound/' + adcode + '_full.json')
-      .then(function(r) { return r.json(); })
-      .then(function(g) { provCityCache[adcode] = g; cb(g); })
-      .catch(function() { cb(null); });
+    fetchGeo(adcode + '_full.json', 'https://geo.datav.aliyun.com/areas_v3/bound/' + adcode + '_full.json', function(g) {
+      if (g) provCityCache[adcode] = g;
+      cb(g);
+    });
   }
-  fetch('https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json')
-    .then(function(r) { return r.json(); })
-    .then(function(geo) {
-      provinceGeo = geo;
-      L.geoJSON(geo, {
-        style: { color: '#94A3B8', weight: 1, opacity: 0.5, fill: false },
-        interactive: false,
-      }).addTo(provinceLayer);
-    }).catch(function() {});
+  fetchGeo('100000_full.json', 'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json', function(geo) {
+    if (!geo) return;
+    provinceGeo = geo;
+    drawProvinceOutlines();
+  });
 
   // ---------- 点在多边形内判断（射线法） ----------
   function pip(pt, ring) {
@@ -261,9 +311,44 @@ const MAP_HTML = `<!DOCTYPE html>
     post({ type: 'cityTap', city: plainCity(city) });
   }
 
+  // ---------- 显示精度：默认 / 低精度（最低只显示到城市） ----------
+  var lowAccuracy = false;
+  function cityById(id) {
+    for (var i = 0; i < cities.length; i++) {
+      if (cities[i].id === id) return cities[i];
+    }
+    return null;
+  }
+  function drawProvinceOutlines() {
+    if (lowAccuracy || !provinceGeo || provinceLayer.getLayers().length > 0) return;
+    L.geoJSON(provinceGeo, {
+      style: { color: '#94A3B8', weight: 1, opacity: 0.5, fill: false },
+      interactive: false,
+    }).addTo(provinceLayer);
+  }
+  function applyAccuracy() {
+    map.setMaxZoom(lowAccuracy ? 8 : 18);
+    if (lowAccuracy) {
+      if (map.getZoom() > 8) map.setZoom(8);
+      provinceLayer.clearLayers();
+      boundaryLayer.clearLayers();
+    } else {
+      drawProvinceOutlines();
+      for (var id in visitedMap) {
+        var c = cityById(id);
+        if (c) loadCityBoundary(c);
+      }
+    }
+  }
+  window.setAccuracy = function(low) {
+    lowAccuracy = !!low;
+    applyAccuracy();
+  };
+
   // ---------- 点亮城市的金色行政范围 ----------
   function loadCityBoundary(city) {
     if (!city.adcode) return;
+    if (lowAccuracy) return; // 低精度只显示到城市，不画行政区范围
     fetchBoundary(city.adcode, function(geo) { if (geo) drawCityBoundary(city, geo); });
   }
   function drawCityBoundary(city, geo) {
@@ -359,7 +444,7 @@ const MAP_HTML = `<!DOCTYPE html>
     var z = map.getZoom();
     var threshold = z <= 3 ? 900 : z <= 6 ? 400 : 150;
     if (r.distKm > threshold) return '';
-    if (c.country === '中国' && c.province && c.province !== c.name) return c.province + ' · ' + c.name;
+    if (c.country === '中国' && c.province && c.province !== c.name) return c.province + ' ' + c.name;
     return c.name;
   }
 
@@ -374,7 +459,7 @@ const MAP_HTML = `<!DOCTYPE html>
         loadProvCities(p.adcode, function(full) {
           var cf = full ? hitFeature(c.lng, c.lat, full) : null;
           var nm = cf && cf.properties.name && cf.properties.name !== p.name
-            ? p.name + ' · ' + cf.properties.name
+            ? p.name + ' ' + cf.properties.name
             : p.name;
           post({ type: 'region', name: nm });
         });
@@ -463,6 +548,8 @@ const MAP_HTML = `<!DOCTYPE html>
 
   window.flyToCity = function(lat, lng, zoom) {
     var gcj = wgs2gcj(lng, lat);
+    // 容器尺寸可能在页面切换后变化，先校正再飞，否则可能跳偏
+    map.invalidateSize();
     map.flyTo([gcj[1], gcj[0]], zoom || 11, { duration: 1.2 });
   };
 
@@ -473,7 +560,7 @@ const MAP_HTML = `<!DOCTYPE html>
       icon: L.divIcon({
         className: '',
         html: '<div class="locate-marker"><div class="locate-glow"></div><div class="locate-core"></div></div>',
-        iconSize: [22,22], iconAnchor: [11,11],
+        iconSize: [26,26], iconAnchor: [13,13],
       }),
       interactive: false, zIndexOffset: 800,
     }).addTo(map);
@@ -487,6 +574,12 @@ const MAP_HTML = `<!DOCTYPE html>
   map.on('zoomend', applyZoomVisibility);
   map.on('moveend', function() {
     setTimeout(postRegion, 350);
+    var b = map.getBounds();
+    post({
+      type: 'viewport',
+      bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
+      zoom: map.getZoom(),
+    });
   });
 
   function ready() { post({ type: 'ready' }); }
@@ -497,13 +590,62 @@ const MAP_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+const CDN_CSS =
+  '<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">';
+const CDN_JS =
+  '<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>';
+
+/** 把 Leaflet 资源、离线配置注入页面模板：有本地缓存就内联，没有就走 CDN */
+function buildMapHtml(
+  offline: OfflineMapConfig | null,
+  assets: { js: string; css: string } | null,
+) {
+  const parts: string[] = [];
+  if (offline) {
+    parts.push(`<script>window.__APOINT_OFFLINE__ = ${JSON.stringify(offline)};<\/script>`);
+  }
+  parts.push(assets ? `<style>${assets.css}</style>` : CDN_CSS);
+  parts.push(assets ? `<script>${assets.js}<\/script>` : CDN_JS);
+  // 用 split/join 避免源码里的 $ 被当成替换模式
+  return MAP_HTML.split('<!--LEAFLET_ASSETS-->').join(parts.join('\n'));
+}
+
 export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
-  { visits, onlyVisited, selectMode, onCityTap, onRegionChange, onMapInteract },
+  { visits, onlyVisited, selectMode, lowAccuracy, onCityTap, onRegionChange, onMapInteract },
   ref,
 ) {
   const webviewRef = useRef<WebView>(null);
   const isReady = useRef(false);
   const pending = useRef<string[]>([]);
+  const [page, setPage] = useState<{ uri?: string; html?: string } | null>(null);
+
+  // 生成地图页面：安卓/iOS 写到本地文件再加载（file:// 页面才能读本地瓦片和边界）
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const cfg = await getOfflineConfig();
+      const assets = cfg ? await readLeafletAssets() : null;
+      if (!alive) return;
+      const html = buildMapHtml(cfg, assets);
+
+      if (Platform.OS === 'web' || !FileSystem.documentDirectory) {
+        setPage({ html });
+        return;
+      }
+      try {
+        const dir = `${FileSystem.documentDirectory}map-page/`;
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+        const uri = `${dir}index.html`;
+        await FileSystem.writeAsStringAsync(uri, html);
+        if (alive) setPage({ uri });
+      } catch {
+        if (alive) setPage({ html });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const visitedData = useMemo(() => {
     // 同一城市可能有多条足迹，取最新的类型
@@ -535,6 +677,10 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
     inject('window.setSelectMode(' + (selectMode ? 'true' : 'false') + ');');
   }, [selectMode, inject]);
 
+  useEffect(() => {
+    inject('window.setAccuracy(' + (lowAccuracy ? 'true' : 'false') + ');');
+  }, [lowAccuracy, inject]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -562,6 +708,9 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
       setSelectMode: (on: boolean) => {
         inject('window.setSelectMode(' + (on ? 'true' : 'false') + ');');
       },
+      setAccuracy: (low: boolean) => {
+        inject('window.setAccuracy(' + (low ? 'true' : 'false') + ');');
+      },
       clearSelect: () => {
         inject('window.clearSelect();');
       },
@@ -583,6 +732,11 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
           onRegionChange?.(msg.name as string);
         } else if (msg.type === 'mapMove' || msg.type === 'mapTap') {
           onMapInteract?.();
+        } else if (msg.type === 'viewport') {
+          setLastViewport({
+            bbox: msg.bbox as [number, number, number, number],
+            zoom: msg.zoom as number,
+          });
         }
       } catch {
         // 忽略解析错误
@@ -593,17 +747,23 @@ export const MapView = forwardRef<MapViewHandle, MapViewProps>(function MapView(
 
   return (
     <View style={styles.container}>
-      <WebView
-        ref={webviewRef}
-        source={{ html: MAP_HTML }}
-        onMessage={onMessage}
-        style={styles.webview}
-        javaScriptEnabled
-        domStorageEnabled
-        originWhitelist={['*']}
-        showsHorizontalScrollIndicator={false}
-        showsVerticalScrollIndicator={false}
-      />
+      {page && (
+        <WebView
+          ref={webviewRef}
+          source={page.uri ? { uri: page.uri } : { html: page.html ?? '' }}
+          onMessage={onMessage}
+          style={styles.webview}
+          javaScriptEnabled
+          domStorageEnabled
+          originWhitelist={['*']}
+          allowFileAccess
+          allowFileAccessFromFileURLs
+          allowUniversalAccessFromFileURLs
+          mixedContentMode="always"
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+        />
+      )}
     </View>
   );
 });
