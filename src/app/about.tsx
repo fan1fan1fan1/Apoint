@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,16 +25,8 @@ export default function AboutScreen() {
 
   const onFeedback = async () => {
     try {
-      if (navigator?.clipboard) {
-        await navigator.clipboard.writeText(AUTHOR_EMAIL);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = AUTHOR_EMAIL;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-      }
+      // 用 expo-clipboard：安卓/iOS 原生剪贴板，Web 端自动走浏览器剪贴板
+      await Clipboard.setStringAsync(AUTHOR_EMAIL);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {

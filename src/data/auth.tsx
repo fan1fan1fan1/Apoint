@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import type { User } from './types';
+import { queueBackup } from './backup';
 
 const USERS_KEY = 'footprint.users.v1';
 const SESSION_KEY = 'footprint.session.v1';
@@ -23,6 +24,8 @@ type AuthContextValue = {
   isAuthenticated: boolean;
   register: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   login: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  /** 修改当前账号密码 */
+  changePassword: (oldPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   loginAsGuest: () => void;
   logout: () => void;
 };
@@ -54,11 +57,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const persistUsers = (next: User[]) => {
     setUsers(next);
     AsyncStorage.setItem(USERS_KEY, JSON.stringify(next)).catch(() => {});
+    queueBackup();
   };
 
   const persistSession = (next: Session) => {
     setSession(next);
     AsyncStorage.setItem(SESSION_KEY, JSON.stringify(next)).catch(() => {});
+    queueBackup();
   };
 
   const user = useMemo(() => {
@@ -95,6 +100,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const loginAsGuest = () => persistSession({ type: 'guest' });
 
+    const changePassword = async (oldPassword: string, newPassword: string) => {
+      if (!user) return { ok: false, error: '请先登录' };
+      if (oldPassword !== user.password) return { ok: false, error: '当前密码不正确' };
+      if (newPassword.length < 4) return { ok: false, error: '新密码至少 4 位' };
+      if (newPassword === oldPassword) return { ok: false, error: '新密码不能与当前密码相同' };
+      persistUsers(users.map((u) => (u.id === user.id ? { ...u, password: newPassword } : u)));
+      return { ok: true };
+    };
+
     const logout = () => persistSession(null);
 
     return {
@@ -104,6 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: session !== null,
       register,
       login,
+      changePassword,
       loginAsGuest,
       logout,
     };

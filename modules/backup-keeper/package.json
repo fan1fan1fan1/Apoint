@@ -1,0 +1,6 @@
+{
+  "name": "backup-keeper",
+  "version": "1.0.0",
+  "description": "把备份写到公共下载目录（MediaStore），卸载 App 也不会被删除",
+  "main": "src/index.ts"
+}

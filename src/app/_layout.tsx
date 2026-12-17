@@ -1,9 +1,10 @@
 import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { AuthProvider } from '@/data/auth';
+import { restoreIfEmpty } from '@/data/backup';
 import { SettingsProvider } from '@/data/settings';
 import { FootprintProvider } from '@/data/store';
 
@@ -22,9 +23,17 @@ const AppTheme = {
 };
 
 export default function RootLayout() {
+  const [ready, setReady] = useState(false);
+
   useEffect(() => {
-    SplashScreen.hideAsync();
+    // 重装后本机没有账号时，先从公共下载目录把账号 / 密码 / 足迹读回来，再渲染页面
+    restoreIfEmpty().finally(() => {
+      setReady(true);
+      SplashScreen.hideAsync();
+    });
   }, []);
+
+  if (!ready) return null;
 
   return (
     <ThemeProvider value={AppTheme}>

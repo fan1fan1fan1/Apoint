@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -18,9 +18,70 @@ const FONT_OPTIONS: { key: FontScale; label: string }[] = [
 
 export default function SettingsScreen() {
   const theme = useTheme();
-  const { user, isGuest, logout } = useAuth();
+  const { user, isGuest, logout, changePassword } = useAuth();
   const { fontScale, setFontScale } = useSettings();
-  const [confirm, setConfirm] = useState<{ title: string; msg: string; onOk: () => void } | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    msg: string;
+    onOk: () => void;
+    okText?: string;
+    danger?: boolean;
+  } | null>(null);
+  const [credOpen, setCredOpen] = useState(false);
+  const [pwdOpen, setPwdOpen] = useState(false);
+  const [oldPwd, setOldPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [newPwd2, setNewPwd2] = useState('');
+  const [pwdErr, setPwdErr] = useState<string | null>(null);
+
+  const onShowCred = () => {
+    if (isGuest || !user) {
+      setConfirm({
+        title: '当前账号',
+        msg: '现在是游客模式，没有账号密码。注册或登录后可在这里查看。',
+        okText: '去登录',
+        danger: false,
+        onOk: () => router.replace('/auth'),
+      });
+      return;
+    }
+    setCredOpen(true);
+  };
+
+  const openPwdDialog = () => {
+    setOldPwd('');
+    setNewPwd('');
+    setNewPwd2('');
+    setPwdErr(null);
+    setPwdOpen(true);
+  };
+
+  const onSubmitPwd = async () => {
+    setPwdErr(null);
+    if (!oldPwd) { setPwdErr('请输入当前密码'); return; }
+    if (newPwd.length < 4) { setPwdErr('新密码至少 4 位'); return; }
+    if (newPwd !== newPwd2) { setPwdErr('两次输入的新密码不一致'); return; }
+    const res = await changePassword(oldPwd, newPwd);
+    if (!res.ok) { setPwdErr(res.error ?? '修改失败'); return; }
+    setPwdOpen(false);
+    setConfirm({
+      title: '修改成功',
+      msg: '密码已更新，下次登录请使用新密码。',
+      okText: '知道了',
+      danger: false,
+      onOk: () => {},
+    });
+  };
+
+  const onShowKeepInfo = () => {
+    setConfirm({
+      title: '本机记录保留',
+      msg: '账号和足迹都保存在这台手机上。卸载重装后，只要手机系统备份处于开启状态，重装时会自动恢复账号与数据，不用重新登录。',
+      okText: '知道了',
+      danger: false,
+      onOk: () => {},
+    });
+  };
 
   const onLogout = () => {
     setConfirm({
@@ -53,10 +114,23 @@ export default function SettingsScreen() {
           {/* 帐号 */}
           <Section title="帐号">
             <View style={styles.card}>
-              <Row label="当前账号" value={isGuest ? '游客' : user?.username ?? '未登录'} />
+              <Pressable onPress={onShowCred} style={styles.rowPress}>
+                <ThemedText>当前账号</ThemedText>
+                <View style={styles.rowRight}>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {isGuest ? '游客' : user?.username ?? '未登录'}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
+                </View>
+              </Pressable>
               <Divider />
               {!isGuest ? (
                 <>
+                  <Pressable onPress={openPwdDialog} style={styles.rowPress}>
+                    <ThemedText>修改密码</ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
+                  </Pressable>
+                  <Divider />
                   <Pressable onPress={onSwitchAccount} style={styles.rowPress}>
                     <ThemedText>切换账号</ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
@@ -75,6 +149,11 @@ export default function SettingsScreen() {
                   <ThemedText type="small" themeColor="textSecondary">›</ThemedText>
                 </Pressable>
               )}
+              <Divider />
+              <Pressable onPress={onShowKeepInfo} style={styles.rowPress}>
+                <ThemedText>本机记录保留</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">重装免登录 ›</ThemedText>
+              </Pressable>
             </View>
           </Section>
 
@@ -106,7 +185,7 @@ export default function SettingsScreen() {
           </Section>
 
           {/* 关于 */}
-          <Section title="关于">
+          <Section title="通用">
             <View style={styles.card}>
               <Pressable onPress={() => router.push('/about')} style={styles.rowPress}>
                 <ThemedText>关于</ThemedText>
@@ -140,7 +219,82 @@ export default function SettingsScreen() {
               <Pressable
                 onPress={() => { confirm?.onOk(); setConfirm(null); }}
                 style={styles.dialogBtn}>
-                <ThemedText style={{ color: theme.danger, fontWeight: '700' }}>确定</ThemedText>
+                <ThemedText
+                  style={{
+                    color: confirm?.danger === false ? theme.accent : theme.danger,
+                    fontWeight: '700',
+                  }}>
+                  {confirm?.okText ?? '确定'}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* 查看账号密码 */}
+      <Modal visible={credOpen} transparent animationType="fade" onRequestClose={() => setCredOpen(false)}>
+        <Pressable style={styles.overlay} onPress={() => setCredOpen(false)}>
+          <Pressable style={[styles.dialog, { backgroundColor: theme.backgroundElement }]} onPress={() => {}}>
+            <ThemedText style={styles.dialogTitle}>账号信息</ThemedText>
+            <View style={styles.credRow}>
+              <ThemedText type="small" themeColor="textSecondary">账号</ThemedText>
+              <ThemedText style={styles.credValue}>{user?.username ?? ''}</ThemedText>
+            </View>
+            <View style={styles.credRow}>
+              <ThemedText type="small" themeColor="textSecondary">密码</ThemedText>
+              <ThemedText style={styles.credValue}>{user?.password ?? ''}</ThemedText>
+            </View>
+            <View style={[styles.dialogBtns, { borderTopColor: theme.border }]}>
+              <Pressable onPress={() => setCredOpen(false)} style={styles.dialogBtn}>
+                <ThemedText style={{ color: theme.accent, fontWeight: '700' }}>关闭</ThemedText>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* 修改密码 */}
+      <Modal visible={pwdOpen} transparent animationType="fade" onRequestClose={() => setPwdOpen(false)}>
+        <Pressable style={styles.overlay} onPress={() => setPwdOpen(false)}>
+          <Pressable style={[styles.dialog, { backgroundColor: theme.backgroundElement }]} onPress={() => {}}>
+            <ThemedText style={styles.dialogTitle}>修改密码</ThemedText>
+            <View style={styles.pwdForm}>
+              <TextInput
+                value={oldPwd}
+                onChangeText={setOldPwd}
+                placeholder="当前密码"
+                placeholderTextColor={theme.textSecondary}
+                secureTextEntry
+                style={[styles.pwdInput, { color: theme.text, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={newPwd}
+                onChangeText={setNewPwd}
+                placeholder="新密码（至少 4 位）"
+                placeholderTextColor={theme.textSecondary}
+                secureTextEntry
+                style={[styles.pwdInput, { color: theme.text, borderColor: theme.border }]}
+              />
+              <TextInput
+                value={newPwd2}
+                onChangeText={setNewPwd2}
+                placeholder="再次输入新密码"
+                placeholderTextColor={theme.textSecondary}
+                secureTextEntry
+                style={[styles.pwdInput, { color: theme.text, borderColor: theme.border }]}
+              />
+              {pwdErr && (
+                <ThemedText type="small" style={{ color: theme.danger }}>{pwdErr}</ThemedText>
+              )}
+            </View>
+            <View style={[styles.dialogBtns, { borderTopColor: theme.border }]}>
+              <Pressable onPress={() => setPwdOpen(false)} style={styles.dialogBtn}>
+                <ThemedText themeColor="textSecondary">取消</ThemedText>
+              </Pressable>
+              <View style={[styles.dialogDivider, { backgroundColor: theme.border }]} />
+              <Pressable onPress={onSubmitPwd} style={styles.dialogBtn}>
+                <ThemedText style={{ color: theme.accent, fontWeight: '700' }}>确定</ThemedText>
               </Pressable>
             </View>
           </Pressable>
@@ -155,15 +309,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     <View style={styles.section}>
       <ThemedText style={styles.sectionTitle}>{title}</ThemedText>
       {children}
-    </View>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.rowPress}>
-      <ThemedText>{label}</ThemedText>
-      <ThemedText type="small" themeColor="textSecondary">{value}</ThemedText>
     </View>
   );
 }
@@ -214,6 +359,28 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   divider: { height: 1, marginLeft: Spacing.three },
+  rowRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one + 2 },
+  credRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.four,
+    paddingVertical: 12,
+    marginTop: Spacing.two,
+  },
+  credValue: { fontSize: 15, fontWeight: '600' },
+  pwdForm: {
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.three,
+    gap: Spacing.two,
+  },
+  pwdInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
   segment: {
     flexDirection: 'row',
     borderRadius: 10,

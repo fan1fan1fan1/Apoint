@@ -42,5 +42,9 @@ example
 /ios
 /android
 
+# 本地 expo 原生模块的编译产物
+modules/*/android/build/
+modules/*/android/.gradle/
+
 eas-build.log
 build-apk.bat

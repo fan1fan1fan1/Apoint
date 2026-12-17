@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from './auth';
+import { queueBackup } from './backup';
 import type { Attraction, Visit, WishCity } from './types';
 
 const STORAGE_KEY = 'footprint.visits.v2';
@@ -82,11 +83,13 @@ export function FootprintProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!loaded.current) return;
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(visits)).catch(() => { });
+    queueBackup();
   }, [visits]);
 
   useEffect(() => {
     if (!loaded.current) return;
     AsyncStorage.setItem(WISH_KEY, JSON.stringify(wishes)).catch(() => { });
+    queueBackup();
   }, [wishes]);
 
   const myVisits = useMemo(() => {

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Apoint",
     "slug": "apoint",
-    "version": "2.0.0",
+    "version": "2.0.6",
     "orientation": "portrait",
     "icon": "./assets/images/app-icon.jpg",
     "scheme": "apoint",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.apoint.app",
-      "versionCode": 1,
+      "versionCode": 8,
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "ACCESS_COARSE_LOCATION",

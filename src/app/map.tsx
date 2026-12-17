@@ -21,11 +21,21 @@ import { useAuth } from '@/data/auth';
 import { useFootprint } from '@/data/store';
 import { useTheme } from '@/hooks/use-theme';
 import type { City } from '@/data/types';
+// 本地原生模块：直接走 Android LocationManager，不依赖 Google Play 服务
+import { getCurrentPositionLite } from '../../modules/location-lite/src';
 
 function todayStr() {
   const d = new Date();
   const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 给可能一直挂起的原生定位调用加超时，避免点了按钮没有任何反应 */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
 }
 
 export default function MapScreen() {
@@ -100,67 +110,108 @@ export default function MapScreen() {
 
   const onLocate = async () => {
     setToolsOpen(false);
-    // 低精度模式下地图最大只到 8 级，跳转缩放要跟着变，否则会被强制缩放
-    const targetZoom = lowAccuracy ? 8 : 15;
+    // 低精度模式下地图最大只到 7 级（再深一级瓦片就会出现县/区地名），跳转缩放要跟着变
+    const targetZoom = lowAccuracy ? 7 : 15;
 
-    // 已经定位过：先立即跳回上次位置，不用等重新定位
+    // 落点 + 地图跳转绑在一起，保证有坐标就一定飞过去
+    const showAt = (lat: number, lng: number) => {
+      lastPos.current = { lat, lng };
+      mapRef.current?.setUserLocation(lat, lng);
+      mapRef.current?.flyTo(lat, lng, targetZoom);
+    };
+
+    // 已经定位过：立刻跳回上次位置，先给出反应
     if (lastPos.current) {
       mapRef.current?.flyTo(lastPos.current.lat, lastPos.current.lng, targetZoom);
     }
 
     setLocating(true);
+    setRegion('正在获取当前位置…');
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
+      const perm = await withTimeout(Location.requestForegroundPermissionsAsync(), 15000, null);
+      if (!perm || perm.status !== 'granted') {
         Alert.alert('无法定位', '请在系统设置中允许定位权限');
         return;
       }
-      const servicesOn = await Location.hasServicesEnabledAsync();
+
+      // 权限一到手，先用系统缓存的上次位置把地图转过去，不等 GPS 搜星
+      const cached = await withTimeout(
+        Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 }).catch(() => null),
+        3000,
+        null,
+      );
+      if (cached) {
+        showAt(cached.coords.latitude, cached.coords.longitude);
+      }
+
+      const servicesOn = await withTimeout(Location.hasServicesEnabledAsync().catch(() => true), 3000, true);
       if (!servicesOn) {
         Alert.alert('无法定位', '手机系统的"位置信息"未开启，请在下拉控制中心打开定位');
         return;
       }
 
-      // 安卓：只开了 GPS、没开"高精度定位"时系统会报 Current location is unavailable，
-      // 这里主动请求开启高精度定位（会弹系统确认框）
+      // 请求开启高精度定位：部分机型这个系统弹窗不会回调，最多等 3 秒就继续
       if (Platform.OS === 'android') {
-        await Location.enableNetworkProviderAsync().catch(() => {});
+        await withTimeout(Location.enableNetworkProviderAsync().catch(() => {}), 3000, undefined);
       }
 
-      // 落点 + 地图跳转（两个动作一起做，保证点了按钮就跳到定位位置）
-      const showAt = (lat: number, lng: number) => {
-        lastPos.current = { lat, lng };
-        mapRef.current?.setUserLocation(lat, lng);
-        mapRef.current?.flyTo(lat, lng, targetZoom);
-      };
+      // 优先用系统 LocationManager（不依赖 Google Play 服务，国行无 GMS 机型也能定位）
+      setRegion('正在定位…');
+      const lite = await getCurrentPositionLite(45000);
+      let fix: { lat: number; lng: number } | null = lite
+        ? { lat: lite.latitude, lng: lite.longitude }
+        : null;
 
-      // 先用上次已知位置立即落点，避免等实时定位时地图上什么都没有
-      const last = await Location.getLastKnownPositionAsync({
-        maxAge: 5 * 60 * 1000,
-        requiredAccuracy: 5000,
-      }).catch(() => null);
-      if (last) {
-        showAt(last.coords.latitude, last.coords.longitude);
+      // 系统没给位置，再用 expo-location 持续监听兜底
+      let watchError: string | null = null;
+      if (!fix) {
+        const pos = await new Promise<Location.LocationObject | null>((resolve) => {
+          let done = false;
+          let sub: Location.LocationSubscription | null = null;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let poll: ReturnType<typeof setInterval> | undefined;
+
+          const finish = (value: Location.LocationObject | null) => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            if (poll) clearInterval(poll);
+            sub?.remove();
+            resolve(value);
+          };
+
+          timer = setTimeout(() => finish(null), 20000);
+
+          // 同时盯着系统缓存位置：别的 App 刚定位过就能马上拿到
+          poll = setInterval(async () => {
+            const last = await Location.getLastKnownPositionAsync().catch(() => null);
+            if (last) finish(last);
+          }, 3000);
+
+          Location.watchPositionAsync(
+            { accuracy: Location.Accuracy.High, distanceInterval: 0, timeInterval: 1000 },
+            (loc) => finish(loc),
+          )
+            .then((s) => {
+              if (done) s.remove();
+              else sub = s;
+            })
+            .catch((e) => {
+              watchError = e instanceof Error ? e.message : String(e);
+              finish(null);
+            });
+        });
+        if (pos) fix = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       }
 
-      // 再取实时定位：高精度 → 均衡 → 低精度 依次重试
-      let pos: Location.LocationObject | null = null;
-      const levels = [Location.Accuracy.High, Location.Accuracy.Balanced, Location.Accuracy.Low];
-      for (const accuracy of levels) {
-        try {
-          pos = await Location.getCurrentPositionAsync({ accuracy, mayShowUserSettingsDialog: true });
-          break;
-        } catch {
-          // 换下一个精度重试
-        }
-      }
-
-      if (pos) {
-        showAt(pos.coords.latitude, pos.coords.longitude);
-      } else if (!last && !lastPos.current) {
+      if (fix) {
+        showAt(fix.lat, fix.lng);
+      } else if (!lastPos.current) {
         Alert.alert(
           '定位失败',
-          '暂时获取不到位置。请确认系统"位置信息"和"高精度定位"都已打开，到室外或窗边再试一次。',
+          watchError
+            ? `系统定位服务没有返回结果：${watchError}`
+            : '系统没有返回位置。请确认系统的"位置信息"已打开、定位权限允许"精确位置"，然后到窗边或室外再试一次。',
         );
       }
     } catch (e) {

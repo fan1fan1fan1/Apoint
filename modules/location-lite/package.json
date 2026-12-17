@@ -1,0 +1,6 @@
+{
+  "name": "location-lite",
+  "version": "1.0.0",
+  "description": "直接用 Android LocationManager 取当前位置，不依赖 Google Play 服务",
+  "main": "src/index.ts"
+}

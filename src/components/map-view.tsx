@@ -57,8 +57,8 @@ const MAP_HTML = `<!DOCTYPE html>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
-  #map { width: 100%; height: 100%; background: #B5D8F0; }
-  .leaflet-container { font-family: -apple-system, system-ui, sans-serif; }
+  #map { width: 100%; height: 100%; background: #B5D8F0; touch-action: none; }
+  .leaflet-container { font-family: -apple-system, system-ui, sans-serif; touch-action: none; }
   .leaflet-control-zoom { border: none !important; box-shadow: 0 2px 8px rgba(0,0,0,0.18) !important; border-radius: 10px !important; overflow: hidden; }
   .leaflet-control-zoom a { background: #fff !important; color: #1E293B !important; border: none !important; width: 34px !important; height: 34px !important; line-height: 34px !important; }
 
@@ -164,6 +164,13 @@ const MAP_HTML = `<!DOCTYPE html>
     maxZoom: 18,
     worldCopyJump: true,
     zoomSnap: 0.5,
+    // 手机上只要「单指拖动平移 + 双指缩放」。
+    // 双击缩放必须关掉：快速点一下再横向拖动会被识别成双击缩放，表现成单指滑动在变大变小。
+    doubleClickZoom: false,
+    boxZoom: false,
+    scrollWheelZoom: false,
+    touchZoom: true,
+    dragging: true,
   }).setView([34.5, 108], 4);
 
   // ---------- 离线缓存：有本地瓦片优先用本地，缺了再走网络 ----------
@@ -327,9 +334,11 @@ const MAP_HTML = `<!DOCTYPE html>
     }).addTo(provinceLayer);
   }
   function applyAccuracy() {
-    map.setMaxZoom(lowAccuracy ? 8 : 18);
+    // 高德瓦片 z7 只标地级市，z8 就开始出现县/区（江阴市、长兴县、相城区…），
+    // 所以低精度必须卡在 7，多一级就漏出县级地名。
+    map.setMaxZoom(lowAccuracy ? 7 : 18);
     if (lowAccuracy) {
-      if (map.getZoom() > 8) map.setZoom(8);
+      if (map.getZoom() > 7) map.setZoom(7);
       provinceLayer.clearLayers();
       boundaryLayer.clearLayers();
     } else {
@@ -388,15 +397,15 @@ const MAP_HTML = `<!DOCTYPE html>
   function isMunicipality(adcode) {
     return adcode === 110000 || adcode === 120000 || adcode === 310000 || adcode === 500000 || adcode === 810000 || adcode === 820000;
   }
-  function selectRegionByPoint(lng, lat) {
-    clearSelect();
+  // 把点击坐标解析成城市：先看落在哪个市的行政边界内，解析不到就取附近最近的城市
+  function resolveCityByPoint(lng, lat, cb) {
     if (provinceGeo) {
       var pf = hitFeature(lng, lat, provinceGeo);
       if (pf) {
         var p = pf.properties;
         if (isMunicipality(p.adcode)) {
-          var c = cityByAdcode(p.adcode);
-          if (c) { selectCity(c); return; }
+          cb(cityByAdcode(p.adcode));
+          return;
         }
         loadProvCities(p.adcode, function(full) {
           var f = full ? hitFeature(lng, lat, full) : null;
@@ -408,20 +417,25 @@ const MAP_HTML = `<!DOCTYPE html>
                 if (cities[i].name === f.properties.name) { target = cities[i]; break; }
               }
             }
-            if (target) { selectCity(target); return; }
-            if (f) { L.geoJSON(f, { style: BLUE }).addTo(selectLayer); return; } // 有框但不在城市库
           }
-          var pc = cityByAdcode(p.adcode);
-          if (pc) selectCity(pc);
+          if (!target) {
+            var n = nearestCity(lng, lat);
+            if (n && n.distKm <= 100) target = n.city;
+          }
+          cb(target);
         });
         return;
       }
     }
-    // 国外：最近城市 + 蓝圈
-    var n = nearestCity(lng, lat);
-    if (n) {
-      L.circle([n.glat, n.glng], { radius: 150000, color: BLUE.color, weight: BLUE.weight, opacity: BLUE.opacity, fillColor: BLUE.fillColor, fillOpacity: BLUE.fillOpacity }).addTo(selectLayer);
-    }
+    var nb = nearestCity(lng, lat);
+    cb(nb && nb.distKm <= 200 ? nb.city : null);
+  }
+
+  function selectRegionByPoint(lng, lat) {
+    clearSelect();
+    resolveCityByPoint(lng, lat, function(target) {
+      if (target) selectCity(target);
+    });
   }
 
   // ---------- 最近城市（国外区域名兜底） ----------
@@ -568,7 +582,11 @@ const MAP_HTML = `<!DOCTYPE html>
 
   map.on('click', function(e) {
     if (selectMode) { selectRegionByPoint(e.latlng.lng, e.latlng.lat); return; }
-    post({ type: 'mapTap' });
+    // 普通模式：点在城市行政范围内（含瓦片上的城市名）就打开该城市
+    resolveCityByPoint(e.latlng.lng, e.latlng.lat, function(target) {
+      if (target) tapCity(target);
+      else post({ type: 'mapTap' });
+    });
   });
   map.on('movestart', function() { if (!selectMode) post({ type: 'mapMove' }); });
   map.on('zoomend', applyZoomVisibility);
